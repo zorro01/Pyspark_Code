@@ -1,0 +1,79 @@
+{
+  "project": "ConfigDrivenMedallionETL",
+  "spark": {
+    "app_name": "ConfigDrivenMedallionETL",
+    "master": "local[*]",
+    "adaptive_enabled": true,
+    "ui_enabled": false,
+    "config": {
+      "spark.sql.shuffle.partitions": 8
+    }
+  },
+  "output": {
+    "base_directory": "medallion_output",
+    "warehouse_directory": "warehouse"
+  },
+  "source": {
+    "orders": {
+      "columns": ["order_id", "region", "amount", "status", "order_date"],
+      "inline_rows": [
+        [1, "North", "120.0", "PAID", "2026-12-01"],
+        [2, "South", "80.0", "PAID", "2026-12-02"],
+        [3, "North", "50.0", "CANCELLED", "2026-12-03"],
+        [4, "North", "30.0", "PAID", "2026-12-04"],
+        [5, "South", "40.0", "PAID", "2026-12-05"],
+        [5, "South", "45.0", "PAID", "2026-12-06"],
+        [6, "West", "-10.0", "PAID", "2026-12-06"],
+        [7, "East", null, "PAID", "2026-12-07"],
+        [null, "East", "25.0", "PAID", "2026-12-07"]
+      ],
+      "cast_columns": {
+        "amount": "double",
+        "order_date": "date"
+      }
+    }
+  },
+  "bronze": {
+    "format": "parquet",
+    "mode": "overwrite",
+    "tables": {
+      "orders": "bronze_orders"
+    },
+    "partition_columns": []
+  },
+  "silver": {
+    "tables": [
+      {
+        "table": "silver_orders",
+        "source": "orders",
+        "format": "parquet",
+        "mode": "overwrite",
+        "quality": {
+          "expression": "order_id IS NOT NULL AND region IS NOT NULL AND amount IS NOT NULL AND amount >= 0 AND status IS NOT NULL AND order_date IS NOT NULL AND status IN ('PAID', 'CANCELLED')"
+        },
+        "deduplicate": {
+          "keys": ["order_id"],
+          "order_by": [
+            {"column": "order_date", "descending": true},
+            {"column": "_source_row_hash", "descending": true}
+          ]
+        }
+      }
+    ]
+  },
+  "gold": {
+    "tables": [
+      {
+        "table": "gold_order_summary",
+        "format": "parquet",
+        "mode": "overwrite",
+        "sql": "SELECT region, COUNT(DISTINCT order_id) AS paid_order_count, ROUND(SUM(amount), 2) AS paid_revenue, MAX(order_date) AS latest_order_date FROM silver_orders WHERE status = 'PAID' GROUP BY region"
+      }
+    ]
+  },
+  "metadata": {
+    "table": "etl_metadata",
+    "format": "parquet",
+    "mode": "overwrite"
+  }
+}

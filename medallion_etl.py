@@ -1,6 +1,7 @@
 """Medallion-style PySpark ETL with data-quality metadata and a final Gold table."""
 
 import argparse
+import json
 import uuid
 from datetime import datetime, timezone
 from pathlib import PurePath
@@ -216,7 +217,27 @@ def run(output_dir: str) -> dict:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Run the local medallion PySpark ETL")
-    parser.add_argument("--output-dir", default="medallion_output")
+    parser = argparse.ArgumentParser(description="Run a medallion PySpark ETL")
+    parser.add_argument("--config", default="config/medallion_etl.json")
+    parser.add_argument("--output-dir", help="Deprecated compatibility option")
     args = parser.parse_args()
-    print(run(args.output_dir))
+
+    temporary_config = None
+    if args.output_dir:
+        with open(args.config, "r", encoding="utf-8") as handle:
+            compatibility_config = json.load(handle)
+        compatibility_config.setdefault("output", {})["base_directory"] = args.output_dir
+        temporary_config = ".medallion_etl.compatibility.json"
+        with open(temporary_config, "w", encoding="utf-8") as handle:
+            json.dump(compatibility_config, handle)
+        args.config = temporary_config
+
+    from config_driven_medallion_etl import run as run_config_driven
+
+    try:
+        print(json.dumps(run_config_driven(args.config), indent=2, default=str))
+    finally:
+        if temporary_config:
+            from pathlib import Path
+
+            Path(temporary_config).unlink(missing_ok=True)
